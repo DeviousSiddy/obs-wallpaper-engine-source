@@ -1,8 +1,11 @@
 # build output
 build/
+build_x64/
+build-env/
 .cache/
 *.user
 *.sln
 *.vcxproj*
+
 # evidence is kept on purpose (it documents the research)
 !evidence/

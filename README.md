@@ -2,9 +2,12 @@
 
 Goal: get **just the animated wallpaper** (no desktop icons, no windows, no taskbar) into OBS.
 
-Status: **research complete and verified on this machine.** The working capture path is proven with
-screenshots in [`evidence/`](evidence). Plugin scaffolding is in [`plugin/`](plugin) and a usable
-lightweight script is in [`scripts/`](scripts).
+Status: **built, installed and verified live on this machine.** The working capture path is proven with
+screenshots in [`evidence/`](evidence), the native plugin in [`plugin/`](plugin) is compiled and loaded
+by OBS as a **Wallpaper Engine** source, and a lightweight Lua version is in [`scripts/`](scripts).
+
+> **Installed now:** `C:\ProgramData\obs-studio\plugins\obs-wallpaper-engine-source\` — restart OBS,
+> then **Add → Wallpaper Engine**. (OBS on Windows only scans `%ProgramData%`, not `%APPDATA%`.)
 
 ---
 
@@ -68,9 +71,40 @@ them being child windows, not because WE blocks capture.
 | `docs/research.md` | Full findings: window tree, CLI surface, capture matrix, constraints, evidence |
 | `docs/design.md` | Plugin architecture, the three implementation options, risks |
 | `scripts/we-source.lua` | Lightweight OBS script: auto-opens the pop-out and keeps a Window Capture bound to it |
-| `plugin/` | Native C++ plugin scaffold (`wallpaper_engine_source`) |
+| `plugin/` | Native plugin: **Wallpaper Engine** source with a wallpaper playlist + cycling |
 | `tools/` | The probes used to prove all of this (reusable) |
 | `evidence/` | Captured PNGs + OBS's window list |
+
+## The plugin at a glance
+
+Add source → **Wallpaper Engine**. Properties:
+
+* **Wallpapers to cycle** — an editable list; add `.json` / `scene.pkg` / `.mp4` / `.webm` / `.html`
+* **Seconds between wallpapers** — `0` stays on one
+* **Shuffle order**
+* **Fallback** — a single file, or "monitor N's current wallpaper" when the list is empty
+* **Pop-out width/height** — the render resolution (match your canvas)
+* **Wallpaper Engine executable** — defaults to the Steam path
+
+The source opens the pop-out itself, cycles the list, and closes the pop-out when you delete the
+source. No manual Window Capture juggling.
+
+### Build + install
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\build-plugin.ps1
+```
+
+Builds against the OBS plugin template in `build-env\` and installs to
+`C:\ProgramData\obs-studio\plugins\obs-wallpaper-engine-source\`. Restart OBS afterwards.
+
+### Verified
+
+Live test through obs-websocket (`tools/obs-plugin-test.mjs`): a 2-wallpaper playlist opened, the
+source rendered at 980 KB with real content (mean RGB `(77,44,22)`, 151 colours), two frames 1.5 s
+apart differed (animating), and after one interval the wallpaper switched. No warnings logged, no
+leftover pop-out, scene collection untouched. Evidence: `evidence/plugin_wallpaper_*.png`.
+
 
 ---
 

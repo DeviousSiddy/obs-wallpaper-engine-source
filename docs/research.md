@@ -136,3 +136,48 @@ powershell -File tools/image-stats.ps1 -Path evidence\*.png
 The OBS scripts create a temporary scene `ZZ_*`, add their sources there, screenshot, then delete
 everything and restore the previously active scene. Verified: no leftover inputs, original scene list
 intact.
+
+## 7. Native plugin: build + live verification
+
+The plugin in `plugin/` is built with the OBS plugin template (`build-env/`, pinned to OBS 31.1.1 SDK)
+and loaded successfully by the installed OBS 33.0.1.
+
+### Gotcha: Windows plugin load path is `%ProgramData%`, not `%APPDATA%`
+
+`frontend/widgets/OBSBasic.cpp` → `AddExtraModulePaths()` uses `GetProgramDataPath(...,
+"obs-studio/plugins/%module%")` and adds exactly one search path:
+
+```
+C:\ProgramData\obs-studio\plugins\<module>\bin\64bit\<module>.dll
+C:\ProgramData\obs-studio\plugins\<module>\data\
+```
+
+The directory name must equal the DLL basename. Installing to
+`%APPDATA%\obs-studio\plugins\` silently does nothing (verified: the module never appears in the
+log's "Loaded Modules" list and the input kind is absent from `GetInputKindList`). This applies to
+non-portable installs; portable mode uses `OBS_PLUGINS_PATH` instead.
+
+### Also required: Windows SDK version in the preset
+
+`obs-plugintemplate` pins `architecture = x64,version=10.0.22621`. Only SDK 10.0.26100 is installed
+here, so the preset was changed to `x64,version=10.0.26100`. CMake also refuses to reuse a
+`build_x64/` whose cached generator platform differs — delete it after changing the preset.
+
+### Live test result
+
+`tools/obs-plugin-test.mjs` drives obs-websocket:
+
+1. Scratch scene `ZZ_WPE_TEST`, program scene switched to it.
+2. `CreateInput` with `inputKind = wallpaper_engine_source`, playlist = two `.mp4` wallpapers,
+   `interval_sec = 10`, `width/height = 1280x720`.
+3. Screenshot at t≈10 s and t≈11.5 s → different bytes (`animating = true`), 980 KB, mean RGB
+   `(77,44,22)`, 151 distinct colours.
+4. Wait past the interval → the pop-out is closed and re-opened with the next wallpaper; the frame
+   changes.
+5. Cleanup: input removed (which triggers `closeWallpaper`), program scene restored, scratch scene
+   deleted.
+
+Afterwards: zero `[wallpaper-engine]` warnings in the OBS log, no leftover `WPEOverlappedWallpaper`
+window, original 5-scene collection and current scene (`Scene Twitch`) intact.
+
+Evidence: `evidence/plugin_wallpaper_a.png`, `plugin_wallpaper_a2.png`, `plugin_wallpaper_b.png`.
