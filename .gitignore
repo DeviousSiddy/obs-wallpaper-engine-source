@@ -1,0 +1,8 @@
+# build output
+build/
+.cache/
+*.user
+*.sln
+*.vcxproj*
+# evidence is kept on purpose (it documents the research)
+!evidence/

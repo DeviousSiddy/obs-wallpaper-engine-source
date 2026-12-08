@@ -1,0 +1,11 @@
+Program Manager:Progman:explorer.exe	[explorer.exe]: Program Manager
+key-art-v3-2048-Bym5RCQZ.webp (2048×1152) - Opera:Chrome_WidgetWin_1:opera.exe	[opera.exe]: key-art-v3-2048-Bym5RCQZ.webp (2048×1152) - Opera
+OC | OBS Wallpaper Engine capture plugin:CASCADIA_HOSTING_WINDOW_CLASS:WindowsTerminal.exe	[WindowsTerminal.exe]: OC | OBS Wallpaper Engine capture plugin
+3852512843 - File Explorer:CabinetWClass:explorer.exe	[explorer.exe]: 3852512843 - File Explorer
+Steam:SDL_app:steamwebhelper.exe	[steamwebhelper.exe]: Steam
+Neuro & Evil Karaoke Web Player - Opera:Chrome_WidgetWin_1:opera.exe	[opera.exe]: Neuro & Evil Karaoke Web Player - Opera
+Multiworld Tracker - Opera:Chrome_WidgetWin_1:opera.exe	[opera.exe]: Multiworld Tracker - Opera
+Epic Games Launcher:UnrealWindow:EpicGamesLauncher.exe	[EpicGamesLauncher.exe]: Epic Games Launcher
+Pansit:SDL_app:steamwebhelper.exe	[steamwebhelper.exe]: Pansit
+WhatsApp:WinUIDesktopWin32WindowClass:WhatsApp.Root.exe	[WhatsApp.Root.exe]: WhatsApp
+#22schedule | Neuro-sama Headquarters - Discord:Chrome_WidgetWin_1:Discord.exe	[Discord.exe]: #schedule | Neuro-sama Headquarters - Discord
