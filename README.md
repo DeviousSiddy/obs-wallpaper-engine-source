@@ -77,17 +77,29 @@ them being child windows, not because WE blocks capture.
 
 ## The plugin at a glance
 
-Add source → **Wallpaper Engine**. Properties:
+Add source → **Wallpaper Engine**. It scans your installed wallpapers and shows them as a
+**checklist** — no file hunting:
 
-* **Wallpapers to cycle** — an editable list; add `.json` / `scene.pkg` / `.mp4` / `.webm` / `.html`
+* **Wallpapers** — every wallpaper found in your Wallpaper Engine library, tick the ones you want.
+  They play in the order listed (alphabetical).
 * **Seconds between wallpapers** — `0` stays on one
 * **Shuffle order**
-* **Fallback** — a single file, or "monitor N's current wallpaper" when the list is empty
+* **Extra wallpapers** — files outside the library, for anything unusual
+* **Fallback** — a single file, or "monitor N's current wallpaper", used when nothing is ticked
 * **Pop-out width/height** — the render resolution (match your canvas)
 * **Wallpaper Engine executable** — defaults to the Steam path
 
+The scan reads `D:\Games\steamapps\workshop\content\431960\<id>\project.json` (found automatically from
+Wallpaper Engine's own `config.json`) plus `<wallpaper_engine>\projects\`. It re-scans when that folder
+changes, so newly subscribed wallpapers appear without a restart.
+
 The source opens the pop-out itself, cycles the list, and closes the pop-out when you delete the
 source. No manual Window Capture juggling.
+
+Ticked wallpapers are stored per source, so two sources can show different sets, and the list survives
+restarts and re-scans. One quirk: switching closes the old pop-out before opening the next, so a
+1–2 s gap appears while the next wallpaper loads. With **Seconds between wallpapers** at `0` there is
+no gap at all.
 
 ### Build + install
 
@@ -104,6 +116,10 @@ Live test through obs-websocket (`tools/obs-plugin-test.mjs`): a 2-wallpaper pla
 source rendered at 980 KB with real content (mean RGB `(77,44,22)`, 151 colours), two frames 1.5 s
 apart differed (animating), and after one interval the wallpaper switched. No warnings logged, no
 leftover pop-out, scene collection untouched. Evidence: `evidence/plugin_wallpaper_*.png`.
+
+Picker test (`tools/obs-checkbox-test.mjs`): the two wallpapers are selected by the exact settings keys
+the checkboxes write (`w_819065361`, `w_1121623294`); frames one interval apart were 1304 KB and
+971 KB and differed. Evidence: `evidence/plugin_checkbox_*.png`.
 
 
 ---

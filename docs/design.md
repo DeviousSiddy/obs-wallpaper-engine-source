@@ -25,16 +25,18 @@ callback. That means OBS's fixes to WGC reach this plugin for free.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `playlist` | empty | Editable list of wallpaper files to cycle (`.json`, `scene.pkg`, `.mp4`, `.webm`, `.html`, `.pkg`) |
+| `w_<workshop id>` | `false` | One checkbox per installed Workshop wallpaper; ticked entries are the playlist |
+| `l_<folder>` | `false` | Same, for wallpapers in `wallpaper_engine\projects\` |
+| `playlist` | empty | Editable list of extra files outside the library (`.json`, `.mp4`, `.webm`, `.html`, `.pkg`) |
 | `interval_sec` | `0` | Seconds between wallpapers; `0` = stay on the current one |
 | `shuffle` | `false` | Random order instead of sequential |
-| `manual_file` | empty | Fallback single file, used when the playlist is empty |
+| `manual_file` | empty | Fallback single file, used when nothing is ticked |
 | `monitor` | `0` | Fallback: mirror `MonitorN`'s current wallpaper from WE's config |
 | `width` / `height` | `1920` / `1080` | Pop-out render resolution |
-| `we_exe` | Steam path | `wallpaper64.exe` |
+| `we_exe` | Steam path | `wallpaper64.exe` (also selects which library to scan) |
 
-Resolution order: **playlist → manual file → monitor's current wallpaper → nothing** (source stays
-blank and logs a warning).
+Resolution order: **ticked wallpapers → extra files → manual file → monitor's current wallpaper →
+nothing** (source stays blank and logs a warning).
 
 ### Lifecycle
 
@@ -46,8 +48,10 @@ blank and logs a warning).
    method: 2 /* WGC */, cursor: false }`.
 3. **render** — `obs_source_video_render(ctx->capture)`.
 4. **cycle** — on `interval_sec`, advance the index (or pick a different random entry), repeat step 2.
-5. **update** — rebuild the playlist, set `restart`, wake the worker; it re-opens from the first entry.
+5. **update** — `build_playlist()` reads the ticked keys + extra files, sets `restart`, wakes the
+   worker; it re-opens from the first entry. This is what a checkbox click in the properties does.
 6. **destroy** — stop the worker, release the capture, `closeWallpaper -location <name>`.
+
 
 ### Critical details
 
@@ -62,6 +66,28 @@ blank and logs a warning).
   `config.json → <user>.general.wallpaperconfig.selectedwallpapers.MonitorN.file`.
 * **Playlist entries are stored as an `obs_data_array` of `{value: "<path>"}`** — that is the layout
   `OBS_EDITABLE_LIST_TYPE_FILES` produces, so the UI and the code agree.
+* **Switching shows a short gap.** The old pop-out is closed before the new one opens, so for the
+  1–2 s a wallpaper takes to load, the source renders nothing. `interval_sec: 0` avoids it entirely.
+
+### Wallpaper library scan (`src/wallpaper-scan.c`)
+
+The properties list every installed wallpaper instead of asking for paths:
+
+* `<steam>\steamapps\workshop\content\431960\<id>\project.json` — subscribed wallpapers.
+  The workshop root is not recorded anywhere convenient, so it is inferred from absolute wallpaper
+  paths inside Wallpaper Engine's own `config.json` (`…/431960/<id>/…`), with conventional Steam
+  layouts on the executable's drive as a fallback.
+* `<wallpaper_engine>\projects\{myprojects,defaultprojects}\<folder>\project.json` — local imports.
+
+Each entry's display name is `title` from `project.json`; the type (`scene`, `video`, `web` …) becomes
+the property's tooltip. `\uXXXX` escapes (incl. surrogate pairs) are decoded, because Steam wallpapers
+use them for non-ASCII titles. A folder without a readable title falls back to its folder name.
+The list is sorted case-insensitively, so the play order is stable and predictable.
+
+Settings keys are derived from the folder (`w_<id>` / `l_<folder>`), which is stable across restarts
+and re-scans. The scan is cached and invalidated when the workshop folder's mtime changes, so newly
+subscribed wallpapers show up the next time the properties are opened, without restarting OBS.
+
 
 ### Risks / open questions
 
@@ -73,6 +99,8 @@ blank and logs a warning).
 | GPU cost of a second render | Pop-out is capped at `width`×`height` |
 | WE changes the window class | Match by our unique title first; class is only a fallback |
 | Creating an obs_source from a non-render thread | `window_capture`'s create path does no graphics work; it spawns its own capture thread |
+| 100+ wallpapers make a very long checklist | Grouped under **Wallpapers**, alphabetical by title; the scan is cached and reads ~180 `project.json` files in milliseconds |
+| A switch renders nothing for 1–2 s while the next wallpaper loads | Documented; use `interval_sec: 0`, or shorten by pre-loading in a second pop-out (not implemented) |
 
 ## Implementation options (context for why we built this)
 

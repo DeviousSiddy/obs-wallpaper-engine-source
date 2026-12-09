@@ -130,6 +130,10 @@ powershell -File tools/probe-we-windows.ps1     # Wallpaper Engine windows
 node tools/obs-probe.mjs                        # what OBS can see
 node tools/obs-capture-test.mjs                 # capture matrix (creates + removes a scratch scene)
 node tools/obs-try-capture.mjs "<Title:Class:Exe>" tag
+node tools/obs-checkbox-test.mjs                # picker keys → cycling, with frame stats
+node tools/obs-props-probe.mjs [source]         # forces the properties to build
+node tools/obs-ui-fixture.mjs up|down           # leaves one source in a scratch scene
+node tools/obs-source-settings.mjs "<name>"     # re-applies settings, restarting the worker
 powershell -File tools/image-stats.ps1 -Path evidence\*.png
 ```
 
@@ -181,3 +185,42 @@ Afterwards: zero `[wallpaper-engine]` warnings in the OBS log, no leftover `WPEO
 window, original 5-scene collection and current scene (`Scene Twitch`) intact.
 
 Evidence: `evidence/plugin_wallpaper_a.png`, `plugin_wallpaper_a2.png`, `plugin_wallpaper_b.png`.
+
+## 8. Wallpaper picker: where the list comes from
+
+Wallpaper Engine does not keep a friendly "installed wallpapers" index. What exists on this machine:
+
+| Location | Contents |
+|---|---|
+| `D:\Games\steamapps\workshop\content\431960\<id>\` | 178 subscribed folders, 177 with `project.json` |
+| `…\<id>\project.json` | `title`, `type` (`scene`, `video`, `web`, `application`), `file`, `description`, `general.properties` |
+| `…\wallpaper_engine\projects\{myprojects,defaultprojects}\` | local imports, same layout |
+| `…\wallpaper_engine\config.json` | per-user current wallpaper + playlists + recent list, by absolute path |
+
+Every one of the 177 `project.json` files has a `title`, so a checklist can show real names. Titles
+use JSON `\uXXXX` escapes for non-ASCII (including surrogate pairs), so a naive `strstr` reader shows
+mojibake; the scan decodes them.
+
+The workshop root is only discoverable indirectly: `config.json` stores absolute wallpaper paths such
+as `D:/Games/steamapps/workshop/content/431960/3599219850/…`, so the scan takes the substring up to
+`/431960` from the first such path, converts slashes, and checks it exists. Failing that it probes a
+handful of conventional Steam directories on `wallpaper64.exe`'s drive.
+
+UI decision: one `obs_properties_add_bool` per wallpaper (`w_<id>` / `l_<folder>`) inside a group,
+rather than an editable list or a `OBS_LIST_TYPE_CHECK_BOX` list. Reasons: bools persist per source
+across re-scans, they need no custom Qt model, and the key is exactly what `build_playlist()` reads.
+Order is alphabetical by title, which also makes "play in list order" predictable.
+
+Verification: `tools/obs-checkbox-test.mjs` ticks two workshop wallpapers through their settings keys,
+samples 6 s apart around an 8 s interval, and requires **both** frames to be >100 KB and different
+(black frames are ~3 KB). Result: 1304 KB / 971 KB, changed = true
+(`evidence/plugin_checkbox_a.png`, `plugin_checkbox_b.png`).
+
+The real UI was exercised by ticking two wallpapers in a source in `Scene Twitch`; OBS persisted
+`{"w_3852521930": true, "w_3852512843": true}` into `basic/scenes/Untitled.json`, which is the same
+shape `build_playlist()` consumes.
+
+Known limitation: a switch closes the old pop-out before opening the next, and a wallpaper takes
+1–2 s to load, so the source renders nothing during that gap (measured: frame at swap+1 s is 3.6 KB,
+at swap+2 s it is 1.3 MB). `interval_sec: 0` has no gap.
+

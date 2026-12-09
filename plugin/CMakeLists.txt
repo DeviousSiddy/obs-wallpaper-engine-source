@@ -2,7 +2,8 @@
 # OBS::libobs and the install rules). See plugin/README.md.
 
 set(plugin_sources
-  src/plugin-main.c)
+  src/plugin-main.c
+  src/wallpaper-scan.c)
 
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${plugin_sources})
 

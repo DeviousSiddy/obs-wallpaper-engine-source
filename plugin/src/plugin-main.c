@@ -24,6 +24,8 @@
 #include <util/threading.h>
 #include <windows.h>
 
+#include "wallpaper-scan.h"
+
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -193,11 +195,18 @@ static void we_park_window(HWND hwnd)
 
 static void destroy_capture(struct we_source *ctx)
 {
-	if (ctx->capture) {
-		obs_source_dec_active(ctx->capture);
-		obs_source_dec_showing(ctx->capture);
-		obs_source_release(ctx->capture);
-		ctx->capture = NULL;
+	obs_source_t *cap = NULL;
+
+	/* The render thread may be drawing the capture right now; it holds its own reference. */
+	pthread_mutex_lock(&ctx->lock);
+	cap = ctx->capture;
+	ctx->capture = NULL;
+	pthread_mutex_unlock(&ctx->lock);
+
+	if (cap) {
+		obs_source_dec_active(cap);
+		obs_source_dec_showing(cap);
+		obs_source_release(cap);
 	}
 }
 
@@ -211,16 +220,27 @@ static void create_capture(struct we_source *ctx)
 	obs_data_set_int(settings, "method", 2); /* Modern (WGC). BitBlt / game capture are black. */
 	obs_data_set_bool(settings, "cursor", false);
 
-	ctx->capture = obs_source_create_private("window_capture", "we_capture_internal", settings);
+	obs_source_t *cap = obs_source_create_private("window_capture", "we_capture_internal", settings);
 	obs_data_release(settings);
 
-	if (!ctx->capture) {
+	if (!cap) {
 		blog(LOG_ERROR, "[wallpaper-engine] could not create internal window_capture");
 		return;
 	}
 
-	obs_source_inc_showing(ctx->capture);
-	obs_source_inc_active(ctx->capture);
+	obs_source_inc_showing(cap);
+	obs_source_inc_active(cap);
+
+	pthread_mutex_lock(&ctx->lock);
+	obs_source_t *prev = ctx->capture;
+	ctx->capture = cap;
+	pthread_mutex_unlock(&ctx->lock);
+
+	if (prev) {
+		obs_source_dec_active(prev);
+		obs_source_dec_showing(prev);
+		obs_source_release(prev);
+	}
 }
 
 /* ---------------------------------------------------------------------------------------------- */
@@ -243,10 +263,31 @@ static void playlist_push(struct we_source *ctx, const char *value)
 	ctx->items[ctx->item_count++] = bstrdup(value);
 }
 
-/* Builds the playlist: explicit list first, else manual file, else the monitor's current wallpaper. */
+static bool playlist_has(struct we_source *ctx, const char *value)
+{
+	for (size_t i = 0; i < ctx->item_count; i++) {
+		if (_stricmp(ctx->items[i], value) == 0)
+			return true;
+	}
+	return false;
+}
+
+/*
+ * Builds the playlist from, in order:
+ *   1. wallpapers ticked in the library checklist (alphabetical, as listed)
+ *   2. extra files added to the editable list
+ *   3. the single fallback file, or the monitor's current wallpaper
+ */
 static void build_playlist(struct we_source *ctx, obs_data_t *settings)
 {
 	clear_playlist(ctx);
+
+	const struct we_scan *scan = we_scan_get(ctx->exe, false);
+	for (size_t i = 0; i < scan->count; i++) {
+		const struct we_wallpaper *w = &scan->items[i];
+		if (obs_data_get_bool(settings, w->key) && !playlist_has(ctx, w->path))
+			playlist_push(ctx, w->path);
+	}
 
 	obs_data_array_t *arr = obs_data_get_array(settings, SETTING_PLAYLIST);
 	if (arr) {
@@ -254,7 +295,7 @@ static void build_playlist(struct we_source *ctx, obs_data_t *settings)
 		for (size_t i = 0; i < count; i++) {
 			obs_data_t *item = obs_data_array_item(arr, i);
 			const char *value = obs_data_get_string(item, "value");
-			if (value && *value)
+			if (value && *value && !playlist_has(ctx, value))
 				playlist_push(ctx, value);
 			obs_data_release(item);
 		}
@@ -303,22 +344,36 @@ static const char *pick_next(struct we_source *ctx, bool advance)
 
 static void swap_wallpaper(struct we_source *ctx, const char *path)
 {
+	/* Snapshot the settings: the properties dialog can change them while the worker runs. */
+	char exe[sizeof(ctx->exe)];
+	char window[sizeof(ctx->window_name)];
+	int width, height;
+
+	pthread_mutex_lock(&ctx->lock);
+	memcpy(exe, ctx->exe, sizeof(exe));
+	memcpy(window, ctx->window_name, sizeof(window));
+	width = ctx->width;
+	height = ctx->height;
+	pthread_mutex_unlock(&ctx->lock);
+
 	destroy_capture(ctx);
 
-	run_we_control(ctx->exe, "closeWallpaper -location \"%s\"", ctx->window_name);
-	we_wait_for_close(ctx->window_name, 2000);
+	/* Only pay the teardown wait when a pop-out is actually up (it can take ~2 s). */
+	if (we_find_popout(window)) {
+		run_we_control(exe, "closeWallpaper -location \"%s\"", window);
+		we_wait_for_close(window, 2000);
+	}
 
-	run_we_control(ctx->exe,
+	run_we_control(exe,
 		       "openWallpaper -file \"%s\" -playInWindow \"%s\" -width %d -height %d -borderless",
-		       path, ctx->window_name, ctx->width, ctx->height);
+		       path, window, width, height);
 
-	if (!we_wait_for_popout(ctx->window_name, 8000)) {
-		blog(LOG_WARNING, "[wallpaper-engine] pop-out '%s' did not appear for %s",
-		     ctx->window_name, path);
+	if (!we_wait_for_popout(window, 8000)) {
+		blog(LOG_WARNING, "[wallpaper-engine] pop-out '%s' did not appear for %s", window, path);
 		return;
 	}
 
-	HWND hwnd = we_find_popout(ctx->window_name);
+	HWND hwnd = we_find_popout(window);
 	if (hwnd)
 		we_park_window(hwnd);
 
@@ -473,10 +528,19 @@ static void we_destroy(void *data)
 static void we_render(void *data, gs_effect_t *effect)
 {
 	struct we_source *ctx = data;
+	obs_source_t *cap = NULL;
 	UNUSED_PARAMETER(effect);
 
+	/* A swap on the worker thread can release the capture mid-frame; take a reference first. */
+	pthread_mutex_lock(&ctx->lock);
 	if (ctx->capture)
-		obs_source_video_render(ctx->capture);
+		cap = obs_source_get_ref(ctx->capture);
+	pthread_mutex_unlock(&ctx->lock);
+
+	if (cap) {
+		obs_source_video_render(cap);
+		obs_source_release(cap);
+	}
 }
 
 static uint32_t we_get_width(void *data)
@@ -503,16 +567,45 @@ static void we_get_defaults(obs_data_t *settings)
 
 static obs_properties_t *we_get_properties(void *data)
 {
-	UNUSED_PARAMETER(data);
+	struct we_source *ctx = data;
+	const char *exe = (ctx && ctx->exe[0]) ? ctx->exe : WE_EXE_DEFAULT;
+
+	const struct we_scan *scan = we_scan_get(exe, false);
+
 	obs_properties_t *props = obs_properties_create();
+
+	/* Discovered wallpapers, as a checklist. Ticked entries make up the playlist. */
+	obs_properties_t *library = obs_properties_create();
+	if (scan->count == 0) {
+		obs_properties_add_text(library, "library_none", obs_module_text("NoWallpapers"),
+					OBS_TEXT_INFO);
+	} else {
+		for (size_t i = 0; i < scan->count; i++) {
+			const struct we_wallpaper *w = &scan->items[i];
+			obs_property_t *p = obs_properties_add_bool(library, w->key, w->title);
+			if (w->type[0])
+				obs_property_set_long_description(p, w->type);
+		}
+	}
+	obs_properties_add_group(props, "library", obs_module_text("Library"), OBS_GROUP_NORMAL,
+				 library);
+
+	char info[1200];
+	if (scan->count > 0 && scan->root[0]) {
+		snprintf(info, sizeof(info), "%zu %s\n%s", scan->count,
+			 obs_module_text("WallpapersFound"), scan->root);
+	} else {
+		snprintf(info, sizeof(info), "%s", obs_module_text("WallpapersFoundNone"));
+	}
+	obs_properties_add_text(props, "library_info", info, OBS_TEXT_INFO);
+
+	obs_properties_add_int(props, SETTING_INTERVAL, obs_module_text("Interval"), 0, 86400, 1);
+	obs_properties_add_bool(props, SETTING_SHUFFLE, obs_module_text("Shuffle"));
 
 	obs_property_t *playlist = obs_properties_add_editable_list(
 		props, SETTING_PLAYLIST, obs_module_text("Playlist"), OBS_EDITABLE_LIST_TYPE_FILES,
 		"*.json *.mp4 *.webm *.html *.pkg", NULL);
 	obs_property_set_long_description(playlist, obs_module_text("PlaylistHint"));
-
-	obs_properties_add_int(props, SETTING_INTERVAL, obs_module_text("Interval"), 0, 86400, 1);
-	obs_properties_add_bool(props, SETTING_SHUFFLE, obs_module_text("Shuffle"));
 
 	obs_properties_t *fallback = obs_properties_create();
 	obs_properties_add_text(fallback, SETTING_MANUAL_FILE, obs_module_text("WallpaperFile"),
@@ -551,4 +644,9 @@ bool obs_module_load(void)
 	obs_register_source(&wallpaper_engine_source_info);
 	blog(LOG_INFO, "[wallpaper-engine] source registered");
 	return true;
+}
+
+void obs_module_unload(void)
+{
+	we_scan_free_global();
 }

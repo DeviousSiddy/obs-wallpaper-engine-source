@@ -5,7 +5,8 @@ icons and no other windows, and can cycle through a list of wallpapers you pick.
 
 ## How it works
 
-1. Builds a playlist: **editable list → single fallback file → the monitor's current wallpaper**.
+1. Builds a playlist: **ticked wallpapers → extra files → single fallback file → the monitor's current
+   wallpaper**.
 2. For each entry, asks Wallpaper Engine to render it into a normal top-level window:
 
    ```
@@ -29,10 +30,11 @@ powershell -ExecutionPolicy Bypass -File tools\build-plugin.ps1
 
 That script:
 
-* syncs `plugin/src/plugin-main.c` into the `build-env` template checkout,
+* syncs `plugin/src/*.c` and `plugin/data/*` into the `build-env` template checkout and points the
+  template's `target_sources` at all of them,
 * configures with the `windows-x64` preset (first run downloads OBS's prebuilt deps),
 * builds `Release`,
-* installs to `%APPDATA%\obs-studio\plugins\obs-wallpaper-engine-source\`
+* installs to `%ProgramData%\obs-studio\plugins\obs-wallpaper-engine-source\`
   (`bin\64bit\obs-wallpaper-engine-source.dll` + `data\locale\en-US.ini`).
 
 Then restart OBS. **Add → Wallpaper Engine**.
@@ -49,13 +51,27 @@ Then restart OBS. **Add → Wallpaper Engine**.
 
 | Property | Meaning |
 |---|---|
-| **Wallpapers to cycle** | Editable list of `.json` / `scene.pkg` / `.mp4` / `.webm` / `.html` |
+| **Wallpapers** | Checklist of every wallpaper found on disk; ticked entries are the playlist, in list order (alphabetical) |
 | **Seconds between wallpapers** | `0` stays on the current one |
 | **Shuffle order** | Random instead of sequential |
-| **Fallback → Wallpaper file** | Single file used when the list is empty |
-| **Fallback → Wallpaper Engine monitor** | `MonitorN` whose current wallpaper is used when no file is set |
+| **Extra wallpapers** | Files outside the Wallpaper Engine library (`.json`, `.mp4`, `.webm`, `.html`, `.pkg`) |
+| **Fallback → Wallpaper file** | Single file used when nothing is ticked |
+| **Fallback → Wallpaper Engine monitor** | `MonitorN` whose current wallpaper is used when nothing is ticked |
 | **Pop-out width / height** | Render resolution; match your canvas |
 | **Wallpaper Engine executable** | Defaults to the Steam path |
+
+## Where the wallpaper list comes from
+
+`src/wallpaper-scan.c` enumerates:
+
+* `<steam>\steamapps\workshop\content\431960\<id>\project.json` — subscribed wallpapers. The workshop
+  root is inferred from the absolute paths Wallpaper Engine writes into its own `config.json`, with a
+  few conventional Steam locations as a fallback.
+* `<wallpaper_engine>\projects\{myprojects,defaultprojects}\<name>\project.json` — local imports.
+
+The display name is the `title` from `project.json` (with `\uXXXX` escapes decoded, including surrogate
+pairs). Checkbox settings keys are `w_<id>` / `l_<folder>`, so they survive restarts and track rescans.
+The cache is invalidated when the workshop folder's mtime changes.
 
 ## Constraints (measured, see `../docs/research.md`)
 
@@ -69,4 +85,5 @@ Then restart OBS. **Add → Wallpaper Engine**.
 
 * Fallback resolution handles only `MonitorN`, not `group_<id>` spanning entries — use the playlist
   for those.
+* Switching renders nothing for the 1–2 s the next wallpaper takes to load. `interval_sec: 0` avoids it.
 * No on-canvas error text; failures are logged (`[wallpaper-engine]`).
